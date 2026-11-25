@@ -1,4 +1,4 @@
-## [0.7.262](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.262) (2026-11-20)
+## [0.7.263](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.263) (2026-11-25)
 
 
 ### Bug Fixes
@@ -183,6 +183,7 @@
 * **lit-html:** bumped to 2.0.0 refactored code to fit new exports ([bf1a100](https://github.com/rxdi/mono/commit/bf1a100cd1c95dfa115278546b19147b9eab2110))
 * **lit-html:** modifiers logic added ([5808050](https://github.com/rxdi/mono/commit/5808050c71f778a379e6d88986deb980383302ec))
 * **lit-html:** removed dependencies added monorepo packages to be on one place due to DENO build fails ([af937e7](https://github.com/rxdi/mono/commit/af937e7379b3e11b621becae3efbb16aa84b4f28))
+* **nats:** add concurrency option to request handlers for improved throughput ([385c8c1](https://github.com/rxdi/mono/commit/385c8c14dc71b165a811b978ca0e443f7b19ecfb))
 * **nats:** added multiple tests ([eb019a2](https://github.com/rxdi/mono/commit/eb019a2c1f85a55c8f14dc1695be33cb922ac37a))
 * **nats:** added nats module and graphql-nats so now we can have scalable services ([7ffada2](https://github.com/rxdi/mono/commit/7ffada23ab734d2b03047aabc4ebd34f87feb0fc))
 * **nats:** startupTimeout - fail the bootstrap when NATS is unreachable ([e8545a1](https://github.com/rxdi/mono/commit/e8545a15cc8c9810b8f18549953b0e4f23e45fa3))
