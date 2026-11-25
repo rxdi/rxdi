@@ -1,6 +1,8 @@
 import { Injectable, Inject, OnInit } from '@rxdi/core';
 import { connect, NodeConnectionOptions } from '@nats-io/transport-node';
-import { NatsConnection, Subscription } from '@nats-io/nats-core';
+import { Msg, NatsConnection, Subscription } from '@nats-io/nats-core';
+import { defer, EMPTY, from, Observable, Subscription as RxSubscription } from 'rxjs';
+import { catchError, mergeMap, tap } from 'rxjs/operators';
 
 
 import { NatsModuleConfiguration, NATS_MODULE_CONFIG, NATS_LOGGER } from '../interfaces';
@@ -66,6 +68,14 @@ interface SubscriptionEntry {
   kind: 'request' | 'plain';
   handler: RequestHandler;
   sub: Subscription;
+  /** Request handlers only: how many requests may be in flight at once. */
+  concurrency?: number;
+  /**
+   * Request handlers only: the running pipeline over `sub`. Kept so that
+   * unsubscribe / reconnect / close tear it down explicitly instead of
+   * relying on the NATS subscription ending.
+   */
+  stream?: RxSubscription;
 }
 
 @Injectable()
@@ -255,7 +265,10 @@ export class NatsClientService implements OnInit {
         const sub = this.client.subscribe(entry.channel, { queue: entry.queueGroup });
         entry.sub = sub;
         if (entry.kind === 'request') {
-          this.consumeRequestHandler(entry.channel, sub, entry.handler);
+          // The old pipeline belongs to the dead connection: drop it (and any
+          // request still queued in it - its caller's inbox died too).
+          entry.stream?.unsubscribe();
+          entry.stream = this.consumeRequestHandler(entry.channel, sub, entry.handler, entry.concurrency);
         } else {
           this.consumePlain(entry.channel, sub, entry.handler);
         }
@@ -275,7 +288,19 @@ export class NatsClientService implements OnInit {
     this.logger.debug(`[NatsClientService] Published to ${channel}:`, data);
   }
 
-  async subscribeRequestHandler(channel: string, handler: RequestHandler, queueGroup?: string): Promise<number> {
+  /**
+   * `concurrency` is how many requests of this channel may be IN FLIGHT at
+   * once. The default, 1, keeps the historical contract: a request is not
+   * started until the previous handler's promise settled, so a handler that
+   * mutates shared state never interleaves with itself. That same contract
+   * turns a handler that awaits I/O into a global queue - a 2.5 s upstream
+   * HTTP call caps the whole channel at 0.4 requests per second no matter how
+   * many callers wait - so I/O-bound handlers should raise it (`Infinity` =
+   * unbounded; requests over the limit wait in memory). Replies then go out
+   * in COMPLETION order; every reply carries its own inbox subject, so
+   * callers are unaffected.
+   */
+  async subscribeRequestHandler(channel: string, handler: RequestHandler, queueGroup?: string, concurrency = 1): Promise<number> {
     if (!this.client) {
       this.logger.warn('[NatsClientService] Client not connected');
       return -1;
@@ -283,40 +308,51 @@ export class NatsClientService implements OnInit {
 
     const sub = this.client.subscribe(channel, { queue: queueGroup });
     const id = ++this.subscriptionId;
-    this.subscriptions.set(id, { channel, queueGroup, kind: 'request', handler, sub });
-    this.consumeRequestHandler(channel, sub, handler);
+    const stream = this.consumeRequestHandler(channel, sub, handler, concurrency);
+    this.subscriptions.set(id, { channel, queueGroup, kind: 'request', handler, sub, concurrency, stream });
 
     this.logger.debug(`[NatsClientService] Subscribed request handler: ${channel}${queueGroup ? ` (queue: ${queueGroup})` : ''}`);
     return id;
   }
 
-  private consumeRequestHandler(channel: string, sub: Subscription, handler: RequestHandler): void {
-    (async () => {
-      try {
-        for await (const msg of sub) {
-          try {
-            const text = decodePayload(msg.data);
-            const data = text ? JSON.parse(text) : null;
-
-            const result = await handler(data);
-
-            if (msg.reply) {
-              this.client?.publish(msg.reply, JSON.stringify(result));
-            }
-          } catch (e) {
-            this.logger.error(`[NatsClientService] Request handler error on ${channel}:`, e);
-            if (msg.reply) {
-              this.client?.publish(
-                msg.reply,
-                JSON.stringify({ [NATS_ERROR_TAG]: true, error: String(e) }),
-              );
-            }
-          }
-        }
-      } catch {
-        // Subscription closed
+  /**
+   * One pipeline per request subscription:
+   *
+   *   messages -> handler (at most `concurrency` in flight) -> reply
+   *
+   * `mergeMap`'s second argument is the in-flight limit: 1 behaves like
+   * concatMap (one request at a time, arrival order), N keeps at most N
+   * handlers running and queues the rest in memory. A failing request is
+   * answered with the error envelope and never ends the stream; the stream
+   * completes when the NATS subscription closes. The caller owns the returned
+   * subscription: unsubscribing it drops the requests still queued (handlers
+   * already running finish and reply).
+   */
+  private consumeRequestHandler(channel: string, sub: Subscription, handler: RequestHandler, concurrency = 1): RxSubscription {
+    const reply = (msg: Msg, payload: unknown): void => {
+      if (msg.reply) {
+        this.client?.publish(msg.reply, JSON.stringify(payload));
       }
-    })();
+    };
+    const serve = (msg: Msg): Observable<unknown> =>
+      defer(() => {
+        const text = decodePayload(msg.data);
+        return handler(text ? JSON.parse(text) : null);
+      }).pipe(
+        tap((result) => reply(msg, result)),
+        catchError((e) => {
+          this.logger.error(`[NatsClientService] Request handler error on ${channel}:`, e);
+          reply(msg, { [NATS_ERROR_TAG]: true, error: String(e) });
+          return EMPTY;
+        }),
+        // Even the error reply could not be sent: nothing left to tell the
+        // caller, but the other requests must keep flowing.
+        catchError(() => EMPTY),
+      );
+
+    return from(sub)
+      .pipe(mergeMap(serve, concurrency >= 1 ? concurrency : 1))
+      .subscribe({ error: () => undefined });
   }
 
   async subscribe(channel: string, callback: (msg: any) => void, queueGroup?: string): Promise<number> {
@@ -367,6 +403,7 @@ export class NatsClientService implements OnInit {
     const entry = this.subscriptions.get(subId);
     if (entry) {
       entry.sub.unsubscribe();
+      entry.stream?.unsubscribe();
       this.subscriptions.delete(subId);
     }
   }
@@ -399,6 +436,9 @@ export class NatsClientService implements OnInit {
 
   async close(): Promise<void> {
     this.closing = true;
+    for (const entry of this.subscriptions.values()) {
+      entry.stream?.unsubscribe();
+    }
     if (this.client) {
       await this.client.close();
       this.isConnected = false;

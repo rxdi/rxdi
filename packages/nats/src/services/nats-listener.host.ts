@@ -10,6 +10,7 @@ export interface CallEntry {
   channel: string;
   timeout: number;
   queueGroup?: string;
+  concurrency?: number;
 }
 
 export interface ListenerEntry {
@@ -30,8 +31,8 @@ export class NatsListenerHost implements OnInit {
     @Inject(NATS_LOGGER) private logger: NatsLoggerService
   ) {}
 
-  static registerCall(targetClass: Function, methodName: string, channel: string, timeout: number, queueGroup?: string): void {
-    NatsListenerHost.callEntries.push({ targetClass, methodName, channel, timeout, queueGroup });
+  static registerCall(targetClass: Function, methodName: string, channel: string, timeout: number, queueGroup?: string, concurrency?: number): void {
+    NatsListenerHost.callEntries.push({ targetClass, methodName, channel, timeout, queueGroup, concurrency });
   }
 
   static registerListener(targetClass: Function, methodName: string, channel: string, queueGroup?: string): void {
@@ -134,7 +135,7 @@ export class NatsListenerHost implements OnInit {
             // a legitimate response that happens to carry an `error` field.
             return { __natsError: true, error: (e as Error).message };
           }
-        }, entry.queueGroup);
+        }, entry.queueGroup, entry.concurrency);
       } catch (e) {
         this.logger.error(`[@NatsCall] Could not get instance of ${entry.targetClass.name}:`, e);
       }

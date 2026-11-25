@@ -9,6 +9,14 @@ export interface NatsCallOptions {
   channel: string;
   timeout?: number;
   queueGroup?: string;
+  /**
+   * How many requests this handler may serve at once (default 1: strictly
+   * one at a time, in arrival order). Raise it - `Infinity` for no limit -
+   * for a handler that awaits I/O, or one slow upstream call queues every
+   * other caller of the channel behind it. Keep 1 for a handler whose
+   * correctness depends on not interleaving with itself across an `await`.
+   */
+  concurrency?: number;
 }
 
 function getLogger(): NatsLoggerService {
@@ -29,7 +37,7 @@ export function NatsCall(options: NatsCallOptions): MethodDecorator {
     const methodName = String(propertyKey);
     const classCtor = target.constructor;
 
-    NatsListenerHost.registerCall(classCtor, methodName, options.channel, options.timeout || 30000, options.queueGroup);
+    NatsListenerHost.registerCall(classCtor, methodName, options.channel, options.timeout || 30000, options.queueGroup, options.concurrency);
     const logger = getLogger();
     logger.debug(`[@NatsCall] Registered: ${classCtor.name}.${methodName} on ${options.channel}${options.queueGroup ? ` (queue: ${options.queueGroup})` : ''}`);
 
@@ -37,6 +45,6 @@ export function NatsCall(options: NatsCallOptions): MethodDecorator {
   };
 }
 
-export function NatsCallHandler(channel: string, timeout?: number, queueGroup?: string) {
-  return NatsCall({ channel, timeout, queueGroup });
+export function NatsCallHandler(channel: string, timeout?: number, queueGroup?: string, concurrency?: number) {
+  return NatsCall({ channel, timeout, queueGroup, concurrency });
 }

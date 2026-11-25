@@ -96,6 +96,25 @@ export class WalletService {
 - `channel: string` - NATS subject to subscribe to
 - `timeout?: number` - Request timeout in ms (default: 30000)
 - `queueGroup?: string` - Queue group for scaling (default: undefined)
+- `concurrency?: number` - How many requests the handler serves at once (default: `1`)
+
+**Concurrency:** by default a channel's requests are handled strictly one at a
+time, in arrival order - the next request is not started until the previous
+handler's promise settled. That is the safe default for a handler that mutates
+shared state, and a hard throughput cap for one that awaits I/O: a handler
+making a 2.5 s HTTP call serves 0.4 requests per second for ALL callers
+together, and everyone else waits in line (and may hit their request timeout
+while still queued). Give I/O-bound handlers a limit that matches what the
+upstream can take, or `Infinity`:
+
+```typescript
+@NatsCall({ channel: 'provider.bet.charge', timeout: 10_000, concurrency: 64 })
+async charge(req: ChargeRequest) { return this.http.post(...); }
+```
+
+Requests over the limit wait in memory until a slot frees up (it is rxjs
+`mergeMap(handler, concurrency)` underneath). Replies are published as each handler completes, so they no longer
+follow arrival order - callers are unaffected, each waits on its own inbox.
 
 **How it works:**
 1. Decorator subscribes to `wallet.balance.get` channel

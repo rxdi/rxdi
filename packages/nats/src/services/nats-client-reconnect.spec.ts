@@ -218,3 +218,181 @@ describe('NatsClientService reconnect behaviour', () => {
     expect(service.isReady()).toBe(false);
   });
 });
+
+describe('NatsClientService request handler concurrency', () => {
+  beforeEach(() => {
+    connections.length = 0;
+    const { connect } = require('@nats-io/transport-node');
+    (connect as jest.Mock).mockClear();
+    (connect as jest.Mock).mockImplementation(async () => {
+      const conn = new FakeConnection();
+      connections.push(conn);
+      return conn;
+    });
+  });
+
+  /** A handler whose every call stays pending until the test releases it. */
+  function gatedHandler() {
+    const started: number[] = [];
+    const release = new Map<number, () => void>();
+    let active = 0;
+    let maxActive = 0;
+    const handler = async (data: { n: number }) => {
+      started.push(data.n);
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise<void>((resolve) => release.set(data.n, resolve));
+      active--;
+      return { n: data.n };
+    };
+    return { handler, started, release, maxActive: () => maxActive };
+  }
+  const send = (conn: FakeConnection, channel: string, n: number) =>
+    conn.findSub(channel).push({ data: encoder.encode(JSON.stringify({ n })), reply: `inbox.${n}` });
+  const replies = (conn: FakeConnection) => conn.published.map((p) => p.channel);
+
+  it('serves one request at a time by default (the next waits for the previous to settle)', async () => {
+    const service = makeService();
+    await service.connect();
+    const g = gatedHandler();
+    await service.subscribeRequestHandler('serial', g.handler);
+    for (const n of [1, 2, 3]) send(connections[0], 'serial', n);
+
+    await waitFor(() => g.started.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(g.started).toEqual([1]);
+
+    g.release.get(1)!();
+    await waitFor(() => g.started.length === 2);
+    g.release.get(2)!();
+    await waitFor(() => g.started.length === 3);
+    g.release.get(3)!();
+    await waitFor(() => connections[0].published.length === 3);
+    expect(replies(connections[0])).toEqual(['inbox.1', 'inbox.2', 'inbox.3']);
+    expect(g.maxActive()).toBe(1);
+    await service.close();
+  });
+
+  it('with concurrency a slow request no longer blocks the ones behind it, and replies follow completion', async () => {
+    const service = makeService();
+    await service.connect();
+    const g = gatedHandler();
+    await service.subscribeRequestHandler('parallel', g.handler, undefined, Infinity);
+    for (const n of [1, 2, 3]) send(connections[0], 'parallel', n);
+
+    await waitFor(() => g.started.length === 3);
+    g.release.get(3)!();
+    await waitFor(() => connections[0].published.length === 1);
+    expect(replies(connections[0])).toEqual(['inbox.3']);
+    g.release.get(1)!();
+    g.release.get(2)!();
+    await waitFor(() => connections[0].published.length === 3);
+    await service.close();
+  });
+
+  it('never runs more than `concurrency` handlers at once and drains the backlog as slots free up', async () => {
+    const service = makeService();
+    await service.connect();
+    const g = gatedHandler();
+    await service.subscribeRequestHandler('bounded', g.handler, undefined, 2);
+    for (const n of [1, 2, 3, 4, 5]) send(connections[0], 'bounded', n);
+
+    await waitFor(() => g.started.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(g.started).toEqual([1, 2]);
+
+    for (const n of [1, 2, 3, 4, 5]) {
+      await waitFor(() => g.release.has(n));
+      g.release.get(n)!();
+    }
+    await waitFor(() => connections[0].published.length === 5);
+    expect(g.maxActive()).toBe(2);
+    await service.close();
+  });
+
+  it('a throwing handler answers with the error envelope and frees its slot', async () => {
+    const service = makeService();
+    await service.connect();
+    let calls = 0;
+    await service.subscribeRequestHandler('failing', async () => {
+      calls++;
+      if (calls === 1) throw new Error('boom');
+      return { ok: true };
+    }, undefined, 1.5);
+    send(connections[0], 'failing', 1);
+    send(connections[0], 'failing', 2);
+    await waitFor(() => connections[0].published.length === 2);
+    expect(JSON.parse(connections[0].published[0].message)).toMatchObject({ __natsError: true });
+    expect(JSON.parse(connections[0].published[1].message)).toEqual({ ok: true });
+    await service.close();
+  });
+
+  it('keeps the concurrency of a handler across a reconnect', async () => {
+    const service = makeService();
+    await service.connect();
+    const g = gatedHandler();
+    await service.subscribeRequestHandler('survives', g.handler, undefined, Infinity);
+    connections[0].die(new Error('gone'));
+    await waitFor(() => connections.length === 2 && service.isReady());
+    send(connections[1], 'survives', 1);
+    send(connections[1], 'survives', 2);
+    await waitFor(() => g.started.length === 2);
+    g.release.get(1)!();
+    g.release.get(2)!();
+    await waitFor(() => connections[1].published.length === 2);
+    await service.close();
+  });
+});
+
+describe('NatsClientService request handler teardown', () => {
+  beforeEach(() => {
+    connections.length = 0;
+    const { connect } = require('@nats-io/transport-node');
+    (connect as jest.Mock).mockClear();
+    (connect as jest.Mock).mockImplementation(async () => {
+      const conn = new FakeConnection();
+      connections.push(conn);
+      return conn;
+    });
+  });
+  const push = (conn: FakeConnection, channel: string, n: number) =>
+    conn.findSub(channel).push({ data: encoder.encode(JSON.stringify({ n })), reply: `inbox.${n}` });
+  const streamOf = (service: NatsClientService, id: number) => (service as any).subscriptions.get(id)?.stream;
+
+  it('unsubscribe() closes the pipeline and drops the requests still queued behind the limit', async () => {
+    const service = makeService();
+    await service.connect();
+    const started: number[] = [];
+    let release!: () => void;
+    const id = await service.subscribeRequestHandler('teardown', async (data: { n: number }) => {
+      started.push(data.n);
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { n: data.n };
+    });
+    const stream = streamOf(service, id);
+    for (const n of [1, 2, 3]) push(connections[0], 'teardown', n);
+    await waitFor(() => started.length === 1);
+
+    service.unsubscribe(id);
+    expect(stream.closed).toBe(true);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toEqual([1]);
+    await service.close();
+  });
+
+  it('a reconnect replaces the pipeline instead of stacking a second one, and close() ends it', async () => {
+    const service = makeService();
+    await service.connect();
+    const id = await service.subscribeRequestHandler('replaced', async () => ({ ok: true }));
+    const first = streamOf(service, id);
+    connections[0].die(new Error('gone'));
+    await waitFor(() => connections.length === 2 && service.isReady());
+    const second = streamOf(service, id);
+    expect(first.closed).toBe(true);
+    expect(second).not.toBe(first);
+    expect(second.closed).toBe(false);
+    await service.close();
+    expect(second.closed).toBe(true);
+  });
+});
