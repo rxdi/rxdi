@@ -1,4 +1,4 @@
-import { of, combineLatest, from, Observable } from 'rxjs';
+import { of, combineLatest, from, Observable, firstValueFrom } from 'rxjs';
 import { Container } from '../../container';
 import { BootstrapLogger } from '../bootstrap-logger/bootstrap-logger';
 import { CacheService } from '../cache/cache-layer.service';
@@ -275,9 +275,11 @@ export class BootstrapService {
     const lazyKeys = Array.from(
       this.lazyFactoriesService.lazyFactories.keys()
     );
+    // a lazy factory is an Observable or a Promise: firstValueFrom(from())
+    // unwraps both (Promise.resolve left an Observable unresolved)
     const resolved = await Promise.all(
       lazyKeys.map(k =>
-        Promise.resolve(this.lazyFactoriesService.getLazyFactory(k))
+        firstValueFrom(from(this.lazyFactoriesService.getLazyFactory(k)))
       )
     );
     lazyKeys.forEach((k, i) => Container.set(k, resolved[i]));

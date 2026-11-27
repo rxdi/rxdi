@@ -1,4 +1,5 @@
-import { of } from 'rxjs';
+import { defer, from, isObservable, Observable, of, forkJoin } from 'rxjs';
+import { shareReplay, switchMap } from 'rxjs/operators';
 import { Container } from '../../container';
 import { Service } from '../../decorators/service/Service';
 import { LazyFactory } from '../lazy-factory/lazy-factory.service';
@@ -39,7 +40,12 @@ export class ModuleService {
   services.forEach((service) => {
    this.validators.validateServices(service, original);
 
-   this.setInjectedDependencies(service);
+   // A lazy factory resolves its deps at Bootstrap (setUseFactory), when
+   // every module has registered its providers - not here, at decoration
+   // time, where a token of a module imported later does not exist yet.
+   if (!(service.lazy && service.useFactory)) {
+    this.setInjectedDependencies(service);
+   }
 
    if (service.provide && service.provide.constructor === Function) {
     service.provide = service.provide['name'];
@@ -65,8 +71,23 @@ export class ModuleService {
  setInjectedDependencies(service) {
   service.deps = service.deps || [];
   if (service.deps.length) {
-   service.deps = service.deps.map((dep) => Container.get(dep));
+   service.deps = service.deps.map((dep) => {
+    if (!Container.has(dep) && this.lazyFactoryService.has(dep)) {
+     throw new Error(
+      `'${dep?.name ?? dep}' is a lazy provider (lazy: true): a provider that depends on it must be lazy too, so it waits for it at Bootstrap.`,
+     );
+    }
+    return Container.get(dep);
+   });
   }
+ }
+
+ /** A dep's value at Bootstrap: another lazy factory is awaited first. */
+ private resolveDep$(dep: unknown): Observable<unknown> {
+  if (this.lazyFactoryService.has(dep)) {
+   return from(this.lazyFactoryService.getLazyFactory(dep));
+  }
+  return defer(() => of(Container.get(dep as never)));
  }
 
  setUseValue(service) {
@@ -92,10 +113,25 @@ export class ModuleService {
 
  setUseFactory(service) {
   const factory = service.useFactory;
-  service.useFactory = () => factory(...service.deps);
   if (service.lazy) {
-   this.lazyFactoryService.setLazyFactory(service.provide, service.useFactory());
+   // Runs once, when Bootstrap subscribes - after every module registered
+   // its providers. Deps that are lazy factories themselves are awaited.
+   const deps = [...(service.deps || [])];
+   const value$ = defer(() =>
+    deps.length ? forkJoin(deps.map((d) => this.resolveDep$(d))) : of([]),
+   ).pipe(
+    switchMap((resolved: unknown[]) => {
+     const result = factory(...resolved);
+     return isObservable(result) || result instanceof Promise
+      ? from(result as Promise<unknown>)
+      : of(result);
+    }),
+    shareReplay(1),
+   );
+   service.useFactory = () => value$;
+   this.lazyFactoryService.setLazyFactory(service.provide, value$ as never);
   } else {
+   service.useFactory = () => factory(...service.deps);
    Container.set(service.provide, service.useFactory());
   }
  }
