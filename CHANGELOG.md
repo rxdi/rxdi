@@ -1,4 +1,4 @@
-## [0.7.263](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.263) (2026-11-25)
+## [0.7.264](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.264) (2026-11-27)
 
 
 ### Bug Fixes
@@ -14,6 +14,7 @@
 * **compressor:** added correct types to compress and decompress ([e7df20a](https://github.com/rxdi/mono/commit/e7df20a5d768d11939f192a66139b306b2deaf16))
 * **core:** added console log of error instead of error stack ([00ead24](https://github.com/rxdi/mono/commit/00ead2447ffe070893f28bc6e5ec2202d8ce8f1f))
 * **core:** fixed process exit when we have error ([647d057](https://github.com/rxdi/mono/commit/647d057c1a3a904ff66e766db829e1efad3e7d29))
+* **core:** lazy factories run at Bootstrap - deps of modules imported later and other lazy factories are awaited (no ServiceNotFoundError); applyModule unwraps Observable lazy factories ([d2b9ed3](https://github.com/rxdi/mono/commit/d2b9ed3b64bc0f8d3701afd7efb0619a6f6466cc))
 * **core:** removed bin from package.json ([2fb387a](https://github.com/rxdi/mono/commit/2fb387a752daa7e109f842fc0049b3e2abb6d37e))
 * **core:** unsubscribe directly error message is obsolete and should be removed ([fc70634](https://github.com/rxdi/mono/commit/fc706344c4dea016fd63dda20edd40f9bf85d7df))
 * **credit-card-form:** added correct dependencies ([a3cdac8](https://github.com/rxdi/mono/commit/a3cdac815b01abcbfddd3157868cf1eadce743bc))
