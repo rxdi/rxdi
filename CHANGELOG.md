@@ -1,4 +1,4 @@
-## [0.7.265](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.265) (2026-11-28)
+## [0.7.266](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.266) (2026-12-11)
 
 
 ### Bug Fixes
@@ -99,6 +99,7 @@
 * **lit-html:** trusted html type removed since it is not recommended to be used at the moment ([227ec08](https://github.com/rxdi/mono/commit/227ec0883cfff11d1cbe363ce534e81b306cefc6))
 * **main:** main js file was not correct ([32aa94a](https://github.com/rxdi/mono/commit/32aa94a4cae09daadb4287ced9b331ea9ce67b2e))
 * missing scripts in package.json ([5e20b17](https://github.com/rxdi/mono/commit/5e20b17a0113f41821967efbfa697cbc38435f77))
+* **nats:** a @Controller outside the bootstrapped module tree no longer subscribes its @NatsCall / @NatsListener handlers ([081714d](https://github.com/rxdi/mono/commit/081714d006b923d232c18c85c02a179f74dcefd0))
 * **nats:** added better error handling and rethrow ([c9bc5fd](https://github.com/rxdi/mono/commit/c9bc5fdf834d5a7ef1c646b9bc68f6aca73c95e3))
 * **nats:** concurrent error-isolated pubsub fan-out, auto-reconnect on closed(), single delivery for plain subscriptions ([98433f8](https://github.com/rxdi/mono/commit/98433f8c6774f9457e29e69b09fda036899b2bf5))
 * **nats:** improve connection handling and retry logic for NATS client and listener ([d8343e7](https://github.com/rxdi/mono/commit/d8343e7a6cf99089155c9a91cc066ccd7d53bd60))
