@@ -2,7 +2,7 @@ import { Injectable, Inject, OnInit } from '@rxdi/core';
 import { NatsClientService } from './nats-client.service';
 import { NATS_LOGGER } from '../interfaces';
 import { NatsLoggerService } from './nats-logger.service';
-import { Container } from '@rxdi/core';
+import { Container, ControllersService } from '@rxdi/core';
 
 export interface CallEntry {
   targetClass: Function;
@@ -115,8 +115,46 @@ export class NatsListenerHost implements OnInit {
     this.logger.info('[NatsListenerHost] All handlers subscribed');
   }
 
+  /**
+   * A @Controller whose module was not bootstrapped must not subscribe.
+   * The decorators register a handler when its class is DEFINED (file
+   * import), so a module left out by a ternary
+   * (`imports: [...(role === 'wallet' ? [WalletModule] : [])]`) still had its
+   * handlers answering in every process (hslcrash: the settlement pod placed
+   * bets). @rxdi/core registers a controller in ControllersService only while
+   * constructing a bootstrapped module, so that list is the gate.
+   * Services are not gated: rxdi creates a @Service on first injection,
+   * listed in a module or not. No controller registered at all (no module
+   * tree, specs) = no gate.
+   */
+  static isOutsideBootstrap(targetClass: Function): boolean {
+    if ((targetClass as any)?.metadata?.type !== 'controller') {
+      return false;
+    }
+    let registered: Function[] = [];
+    try {
+      registered = Container.get(ControllersService).getControllers() as never;
+    } catch {
+      return false;
+    }
+    return registered.length > 0 && !registered.includes(targetClass);
+  }
+
+  private skipped(kind: string, entry: { targetClass: Function; channel: string }) {
+    if (!NatsListenerHost.isOutsideBootstrap(entry.targetClass)) {
+      return false;
+    }
+    this.logger.info(
+      `[${kind}] Not subscribing ${entry.channel}: ${(entry.targetClass as any).originalName ?? entry.targetClass.name} is not in a bootstrapped module`,
+    );
+    return true;
+  }
+
   private setupCallHandlers(natsClient: NatsClientService): void {
     for (const entry of NatsListenerHost.callEntries) {
+      if (this.skipped('@NatsCall', entry)) {
+        continue;
+      }
       try {
         const instance: any = Container.get(entry.targetClass as any);
         this.logger.info(`[@NatsCall] Subscribing request handler: ${entry.channel} -> ${instance.constructor.name}.${entry.methodName}${entry.queueGroup ? ` (queue: ${entry.queueGroup})` : ''}`);
@@ -144,6 +182,9 @@ export class NatsListenerHost implements OnInit {
 
   private setupListenerHandlers(natsClient: NatsClientService): void {
     for (const entry of NatsListenerHost.listenerEntries) {
+      if (this.skipped('@NatsListener', entry)) {
+        continue;
+      }
       try {
         const instance: any = Container.get(entry.targetClass as any);
         this.logger.info(`[@NatsListener] Subscribing: ${entry.channel} -> ${instance.constructor.name}.${entry.methodName}${entry.queueGroup ? ` (queue: ${entry.queueGroup})` : ''}`);
