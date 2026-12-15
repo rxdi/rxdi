@@ -1,4 +1,4 @@
-## [0.7.266](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.266) (2026-12-11)
+## [0.7.267](https://github.com/rxdi/mono/compare/3be6bd839d6bafb949f6af0f299020f86c70a4ca...v0.7.267) (2026-12-15)
 
 
 ### Bug Fixes
@@ -122,6 +122,7 @@
 * **rabbitmq-pubsub:** version fix ([576665d](https://github.com/rxdi/mono/commit/576665dc9a04cabe13690072d2683cb272b918dd))
 * **rabbitmq:** added await on publish and reconnect logic ([bb07f1f](https://github.com/rxdi/mono/commit/bb07f1ff7e915bc1303139d68b56a403ad1391f2))
 * removed many many unused things ([7d24954](https://github.com/rxdi/mono/commit/7d249549e9cbd3924d0f8866edfe94715f55c283))
+* **router:** a route without a component (canActivate + lazy children) no longer makes every navigation below it draw all of its children again - a layout with a <slot> is kept between its child routes ([74bf9ea](https://github.com/rxdi/mono/commit/74bf9ea33c1a035311092d5108a0751fe544423d))
 * **Router:** added allowJS ([b15d51f](https://github.com/rxdi/mono/commit/b15d51faf1f7d0bc1709411e44a6e3cdc346d411))
 * **router:** removed log when lazy module is loaded ([31acf76](https://github.com/rxdi/mono/commit/31acf761c90eb0482b4711c426aea9ec13f296f9))
 * **Router:** removed unused things and only router component left ([b474240](https://github.com/rxdi/mono/commit/b4742405f4af74eff341261d3f95429a64da9216))
