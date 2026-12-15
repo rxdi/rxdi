@@ -692,10 +692,21 @@ export class Router extends Resolver {
     newContext.__skipAttach = false;
     if (previousChain.length) {
       for (let i = 0; i < Math.min(previousChain.length, newChain.length); i = ++newContext.__divergedChainIndex) {
+        const previous = previousChain[i];
+        const next = newChain[i];
+        // A route without a component (only `canActivate` and lazy
+        // `children`) has no element on either side: it is the same entry
+        // when it is the same route on the same path. Before, two missing
+        // elements counted as "not reusable", so every navigation under such
+        // a route drew all of its children again - a layout with a <slot>
+        // was recreated on every tab of its child routes.
+        const bare = !previous.element && !next.element;
         if (
-          previousChain[i].route !== newChain[i].route ||
-          (previousChain[i].path !== newChain[i].path && previousChain[i].element !== newChain[i].element) ||
-          !this.__isReusableElement(previousChain[i].element, newChain[i].element)
+          previous.route !== next.route ||
+          (bare
+            ? previous.path !== next.path
+            : (previous.path !== next.path && previous.element !== next.element) ||
+              !this.__isReusableElement(previous.element, next.element))
         ) {
           break;
         }
