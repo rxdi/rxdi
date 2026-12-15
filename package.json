@@ -1,6 +1,6 @@
 {
   "name": "main",
-  "version": "0.7.266",
+  "version": "0.7.267",
   "description": "Monorepo for @rxdi infrastructure",
   "bolt": {
     "workspaces": [
