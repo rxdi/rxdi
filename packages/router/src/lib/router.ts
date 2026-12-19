@@ -681,8 +681,8 @@ export class Router extends Resolver {
 
   __runOnBeforeCallbacks(newContext: RouteContext): Promise<RouteContext> {
     const previousContext = this.__previousContext || ({} as RouteContext);
-    const previousChain = previousContext.chain || [];
-    const newChain = newContext.chain;
+    const previousChain = previousContext?.chain || [];
+    const newChain = newContext?.chain || [];
 
     let callbacks: Promise<PreventResult | RedirectResult | void | undefined> = Promise.resolve();
     const prevent = (): PreventResult => ({ cancel: true });
@@ -700,13 +700,13 @@ export class Router extends Resolver {
         // elements counted as "not reusable", so every navigation under such
         // a route drew all of its children again - a layout with a <slot>
         // was recreated on every tab of its child routes.
-        const bare = !previous.element && !next.element;
+        const bare = !previous?.element && !next?.element;
         if (
-          previous.route !== next.route ||
+          previous?.route !== next?.route ||
           (bare
-            ? previous.path !== next.path
-            : (previous.path !== next.path && previous.element !== next.element) ||
-              !this.__isReusableElement(previous.element, next.element))
+            ? previous?.path !== next?.path
+            : (previous?.path !== next?.path && previous?.element !== next?.element) ||
+              !this.__isReusableElement(previous?.element, next?.element))
         ) {
           break;
         }
@@ -723,10 +723,12 @@ export class Router extends Resolver {
         }
         for (let i = 0; i < newChain.length; i++) {
           callbacks = this.__runOnBeforeEnterCallbacks(callbacks, newContext, { prevent, redirect }, newChain[i]);
-          (previousChain[i].element as HTMLElementWithLocation).location = createLocation(
-            newContext,
-            previousChain[i].route
-          );
+          // A route without a component (canActivate + children) has no
+          // element: going to the same address again must not write to it.
+          const element = previousChain?.[i]?.element as HTMLElementWithLocation | undefined;
+          if (element) {
+            element.location = createLocation(newContext, previousChain?.[i]?.route);
+          }
         }
       } else {
         for (let i = previousChain.length - 1; i >= newContext.__divergedChainIndex; i--) {
@@ -737,16 +739,15 @@ export class Router extends Resolver {
     if (!newContext.__skipAttach) {
       for (let i = 0; i < newChain.length; i++) {
         if (i < newContext.__divergedChainIndex) {
-          if (i < previousChain.length && previousChain[i].element) {
-            (previousChain[i].element as HTMLElementWithLocation).location = createLocation(
-              newContext,
-              previousChain[i].route
-            );
+          const element = previousChain?.[i]?.element as HTMLElementWithLocation | undefined;
+          if (element) {
+            element.location = createLocation(newContext, previousChain?.[i]?.route);
           }
         } else {
           callbacks = this.__runOnBeforeEnterCallbacks(callbacks, newContext, { prevent, redirect }, newChain[i]);
-          if (newChain[i].element) {
-            (newChain[i].element as HTMLElementWithLocation).location = createLocation(newContext, newChain[i].route);
+          const element = newChain?.[i]?.element as HTMLElementWithLocation | undefined;
+          if (element) {
+            element.location = createLocation(newContext, newChain?.[i]?.route);
           }
         }
       }
@@ -779,7 +780,7 @@ export class Router extends Resolver {
     return callbacks
       .then((result?: PreventResult | RedirectResult | void) => {
         if (this.__isLatestRender(newContext)) {
-          const afterLeaveFunction = amend('onBeforeLeave', [location, commands, this], chainElement.element);
+          const afterLeaveFunction = amend('onBeforeLeave', [location, commands, this], chainElement?.element);
           return afterLeaveFunction(result);
         }
         return undefined;
@@ -798,10 +799,10 @@ export class Router extends Resolver {
     commands: { prevent: () => PreventResult; redirect: (pathname: string) => RedirectResult },
     chainElement: ChainItem
   ): Promise<PreventResult | RedirectResult | void | undefined> {
-    const location = createLocation(newContext, chainElement.route);
+    const location = createLocation(newContext, chainElement?.route);
     return callbacks.then((result?: PreventResult | RedirectResult | void) => {
       if (this.__isLatestRender(newContext)) {
-        const beforeEnterFunction = amend('onBeforeEnter', [location, commands, this], chainElement.element);
+        const beforeEnterFunction = amend('onBeforeEnter', [location, commands, this], chainElement?.element);
         return beforeEnterFunction(result);
       }
       return undefined;
